@@ -228,7 +228,7 @@ def send(topic, path):
     token = os.environ["TELEGRAM_BOT_TOKEN"]
     chat = os.environ["TELEGRAM_CHAT_ID"]
     hook = topic["scenes"][0][1]
-    caption = (f"Today's video (preview)\n\n{hook}\n\n{topic['tags']}\n\n"
+    caption = (f"Today's video (preview) v3\n\n{hook}\n\n{topic['tags']}\n\n"
                "Not published yet. Reply to me if you want changes.")
     with open(path, "rb") as f:
         r = requests.post(f"https://api.telegram.org/bot{token}/sendVideo",
