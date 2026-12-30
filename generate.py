@@ -228,7 +228,8 @@ def send(topic, path):
     token = os.environ["TELEGRAM_BOT_TOKEN"]
     chat = os.environ["TELEGRAM_CHAT_ID"]
     hook = topic["scenes"][0][1]
-    caption = (f"Today's video (preview) v3\n\n{hook}\n\n{topic['tags']}\n\n"
+    version = os.environ.get("GITHUB_SHA", "local")[:7]
+    caption = (f"Today's video (preview) build {version}\n\n{hook}\n\n{topic['tags']}\n\n"
                "Not published yet. Reply to me if you want changes.")
     with open(path, "rb") as f:
         r = requests.post(f"https://api.telegram.org/bot{token}/sendVideo",
@@ -237,7 +238,7 @@ def send(topic, path):
     if r.status_code != 200:
         print("Telegram said:", r.text, flush=True)
         r.raise_for_status()
-    print("Sent to Telegram", flush=True)
+    print("Sent to Telegram, build", version, flush=True)
 
 
 if __name__ == "__main__":
