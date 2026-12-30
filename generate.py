@@ -1,10 +1,11 @@
-import asyncio, datetime, os, subprocess, textwrap
+import asyncio, datetime, functools, os, random, subprocess, textwrap
 from pathlib import Path
 import edge_tts, requests
 from PIL import Image, ImageDraw, ImageFont
 
 W, H, FPS = 1080, 1920, 15
-VOICE = "ta-IN-PallaviNeural"  # free Tamil female voice
+VOICE = "en-IN-NeerjaNeural"   # female Indian English voice, reads Tanglish most naturally
+RATE = "-5%"                   # slightly slower, clearer
 BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 OUT = Path("out")
 FR = OUT / "frames"
@@ -12,92 +13,72 @@ SEG = OUT / "seg"
 for p in (OUT, FR, SEG):
     p.mkdir(exist_ok=True)
 
-# Each scene: (spoken Tamil script, on-screen Tanglish). First scene is the hook.
+# Each scene: (what the voice says, what is shown on screen). First scene is the hook.
 TOPICS = [
     {"tags": "#TilesChennai #BathroomTiles #HomeImprovement",
      "scenes": [
-        ("பாத்ரூமுக்கு பளபளப்பான டைல்ஸ் வாங்கப் போகிறீர்களா?", "Bathroom-ku glossy tile vaanga poreenga?"),
-        ("பளபளப்பான டைல் தண்ணீர் பட்டால் மிகவும் வழுக்கும்.", "Glossy tile thanni pattaa romba slippery"),
-        ("பாத்ரூம், கிச்சனுக்கு ஆன்டி-ஸ்கிட் அல்லது மேட் டைல் தேர்ந்தெடுங்கள்.", "Bathroom, kitchen-ku anti-skid or matte select pannunga"),
-        ("ஹால் அறைக்கு பளபளப்பான டைல் அருமையாக இருக்கும்.", "Living room-ku glossy super!"),
-        ("முழு வழிகாட்டி வேண்டுமா? கமெண்டில் TILES என்று எழுதுங்கள்.", "Full guide venumna comment-la TILES!"),
+        ("Bathroom-ku glossy tile vaanga poreenga? Careful!", "Bathroom-ku glossy tile vaanga poreenga?"),
+        ("Glossy tile thanni pattaa romba slippery aagum.", "Glossy tile thanni pattaa romba slippery"),
+        ("Bathroom and kitchen-ku anti-skid or matte tile select pannunga.", "Bathroom, kitchen-ku anti-skid or matte select pannunga"),
+        ("Living room-ku glossy tile super-a irukkum.", "Living room-ku glossy super!"),
+        ("Full guide venumna comment-la TILES nu type pannunga.", "Full guide venumna comment-la TILES"),
      ]},
     {"tags": "#TilesChennai #SmallRoomDesign #FlooringIdeas",
      "scenes": [
-        ("சிறிய அறையில் பெரிய டைல் போடலாமா?", "Chinna room-la periya tile podalaama?"),
-        ("பெரிய டைல்களில் கிராவுட் கோடுகள் குறைவாக இருக்கும்.", "Periya tile = kammi grout lines"),
-        ("இது அறைக்கு விசாலமான தோற்றம் தரும்.", "Spacious look kodukkum"),
-        ("கட் பீஸ் குறைவதால் வீணாவதும் குறையும்.", "Cut pieces kammi = waste kammi"),
-        ("உங்கள் அறை அளவைச் சொல்லுங்கள், சிறந்த டைல் அளவு சொல்கிறேன்!", "Room size sollunga, best tile size solren!"),
+        ("Chinna room-la periya tile podalaama? Idha paarunga.", "Chinna room-la periya tile podalaama?"),
+        ("Periya tile-la grout line kammi, so room spacious-a theriyum.", "Periya tile = kammi grout lines"),
+        ("Cut pieces kammi aagum, so waste-um kammi aagum.", "Cut pieces kammi = waste kammi"),
+        ("Glossy tile light-a reflect pannum, room bright-a theriyum.", "Glossy = room bright-a theriyum"),
+        ("Unga room size sollunga, best tile size solren!", "Room size sollunga, best size solren!"),
      ]},
     {"tags": "#BuildersChennai #TilesEstimate #HomeConstruction",
      "scenes": [
-        ("டைல் வாங்கப் போகிறீர்களா? முதலில் இதைக் கணக்கிடுங்கள்!", "Tile vaanga pora? Mudhala idha kanakku pannunga!"),
-        ("அறையின் பரப்பளவை சதுர அடியில் கணக்கிடுங்கள்.", "Room area-a sq ft-la kanakku pannunga"),
-        ("வீணாவதற்கு 10 சதவீதம் கூடுதலாக வாங்குங்கள்.", "Extra 10% vaanga, waste-ku"),
-        ("பில்டர்களுக்கு மொத்த விலையும் கிடைக்கும்.", "Builders-ku bulk rate kidaikkum"),
-        ("மேற்கோள் வேண்டுமா? வாட்ஸ்அப் செய்யுங்கள்!", "Quote venumna WhatsApp pannunga!"),
-     ]},
-    {"tags": "#KitchenTiles #TilesChennai #InteriorDesign",
-     "scenes": [
-        ("சமையலறையில் என்ன டைல் போடலாம்?", "Kitchen-la enna tile podalaam?"),
-        ("அடுப்பு அருகில் வெப்பம் தாங்கும் டைல்தான் சிறந்தது.", "Stove pakkam heat-resistant tile best"),
-        ("பளபளப்பான சுவர் டைலில் எண்ணெய்க் கறை எளிதில் போகும்.", "Glossy wall-la oil stain easy-a poidum"),
-        ("தரைக்கு மேட் அல்லது ஆன்டி-ஸ்கிட் தேர்ந்தெடுங்கள்.", "Floor-ku matte or anti-skid select pannunga"),
-        ("கிச்சன் டிசைன் வேண்டுமா? கமெண்ட் செய்யுங்கள்!", "Kitchen design venumna comment pannunga!"),
-     ]},
-    {"tags": "#OutdoorTiles #TilesChennai #HomeConstruction",
-     "scenes": [
-        ("கார் பார்க்கிங்கிற்கு பளபளப்பான டைல் பயன்படுத்தலாமா?", "Parking-ku glossy tile use pannalaama?"),
-        ("மழையில் பளபளப்பான டைல் மிகவும் வழுக்கும்.", "Mazhai-la glossy = romba slippery"),
-        ("வெளிப்புறத்திற்கு ஆன்டி-ஸ்கிட் தரம் சரிபாருங்கள்.", "Outdoor-ku anti-skid rating check pannunga"),
-        ("வாசலுக்கு உறுதியான ஆன்டி-ஸ்கிட் டைல்தான் பாதுகாப்பானது.", "Vaasal-ku strong anti-skid tile safe"),
-        ("வெளிப்புற டைல் பட்டியல் வேண்டுமா? TILES என்று எழுதுங்கள்!", "Outdoor tile list venumna TILES!"),
+        ("Tile vaanga pora? Mudhala idha kanakku pannunga!", "Tile vaanga pora? Mudhala kanakku pannunga!"),
+        ("Room area-a square feet-la alandhu kanakku pannunga.", "Room area-a sq ft-la kanakku pannunga"),
+        ("Waste-ku 10 percent extra vaanga.", "Waste-ku 10% extra vaanga"),
+        ("Builders-ku bulk rate-um kidaikkum.", "Builders-ku bulk rate kidaikkum"),
+        ("Quote venumna WhatsApp pannunga!", "Quote venumna WhatsApp pannunga!"),
      ]},
 ]
 
 F_HOOK = ImageFont.truetype(BOLD, 84)
 F_TXT = ImageFont.truetype(BOLD, 64)
 F_BRAND = ImageFont.truetype(BOLD, 52)
-COLS, ROWS, SIZE, TOP = 4, 4, 270, 260
-
-
-import functools, random
-
-PALETTE = [(238, 231, 218), (220, 210, 192), (196, 184, 166), (168, 156, 142)]
+COLS, ROWS, SIZE, TOP, GAP = 4, 4, 270, 260, 10
+INNER = SIZE - GAP * 2
+COLORS = [(236, 229, 216), (214, 204, 186), (190, 178, 160), (160, 148, 132)]
 
 
 @functools.lru_cache(maxsize=64)
-def tile_image(size, seed):
+def tile_image(seed):
+    """Creates one tile: base colour, soft veins, and a glossy highlight."""
     rnd = random.Random(seed)
-    base = PALETTE[seed % len(PALETTE)]
-    t = Image.new("RGB", (size, size), base)
-    td = ImageDraw.Draw(t)
-    shade = tuple(max(0, c - 30) for c in base)
-    for _ in range(3):  # soft marble-like veins
-        x0, y0 = rnd.randint(0, size), rnd.randint(0, size)
-        x1, y1 = rnd.randint(0, size), rnd.randint(0, size)
-        td.line([(x0, y0), (x1, y1)], fill=shade, width=rnd.randint(2, 5))
-    ov = Image.new("RGBA", (size, size), (0, 0, 0, 0))  # glossy light on top-left
-    ImageDraw.Draw(ov).polygon([(0, 0), (size * 0.65, 0), (0, size * 0.65)],
-                               fill=(255, 255, 255, 55))
-    return Image.alpha_composite(t.convert("RGBA"), ov).convert("RGB")
+    base = COLORS[seed % len(COLORS)]
+    t = Image.new("RGB", (INNER, INNER), base)
+    d = ImageDraw.Draw(t)
+    vein = tuple(max(0, c - 35) for c in base)
+    for _ in range(4):
+        x0, y0 = rnd.randint(0, INNER), rnd.randint(0, INNER)
+        x1, y1 = rnd.randint(0, INNER), rnd.randint(0, INNER)
+        d.line([(x0, y0), (x1, y1)], fill=vein, width=rnd.randint(2, 4))
+    gloss = Image.new("RGBA", (INNER, INNER), (0, 0, 0, 0))
+    ImageDraw.Draw(gloss).polygon([(0, 0), (INNER * 0.7, 0), (0, INNER * 0.7)],
+                                  fill=(255, 255, 255, 60))
+    return Image.alpha_composite(t.convert("RGBA"), gloss).convert("RGB")
 
 
-def draw_frame(t_all, t_scene, screen, big):
-    img = Image.new("RGB", (W, H), (46, 46, 50))  # grout colour
-    gap = 10
-    inner = SIZE - gap * 2
+def draw_frame(t_scene, screen, big):
+    img = Image.new("RGB", (W, H), (44, 44, 48))  # grout colour
     for r in range(ROWS):
         for c in range(COLS):
             k = r * COLS + c
             p = min(1.0, max(0.0, (t_scene - k * 0.06) / 0.35))  # tiles lay one by one
             if p <= 0:
                 continue
-            s = max(2, int(inner * p))
-            tile = tile_image(inner, (r * 7 + c * 3) % 40).resize((s, s))
-            x = c * SIZE + (SIZE - s) // 2
-            y = TOP + r * SIZE + (SIZE - s) // 2
+            s = max(2, int(INNER * p))
+            tile = tile_image((r * 7 + c * 3) % 40).resize((s, s))
+            x = c * SIZE + GAP + (INNER - s) // 2
+            y = TOP + r * SIZE + GAP + (INNER - s) // 2
             img.paste(tile, (x, y))
     d = ImageDraw.Draw(img)
     d.text((W // 2, 130), "DHARSHAN CERAMICS", font=F_BRAND, fill="white", anchor="mm")
@@ -109,7 +90,7 @@ def draw_frame(t_all, t_scene, screen, big):
 
 
 async def speak(text, path):
-    await edge_tts.Communicate(text, VOICE).save(str(path))
+    await edge_tts.Communicate(text, VOICE, rate=RATE).save(str(path))
 
 
 def duration(path):
@@ -132,7 +113,7 @@ def build(topic):
         seg_files.append(seg)
         big = (i == 0)
         for n in range(int(round(d * FPS))):
-            draw_frame(fr_no / FPS, n / FPS, screen, big).save(FR / f"{fr_no:05d}.png")
+            draw_frame(n / FPS, screen, big).save(FR / f"{fr_no:05d}.png")
             fr_no += 1
     lst = SEG / "list.txt"
     lst.write_text("".join(f"file '{p.resolve()}'\n" for p in seg_files))
