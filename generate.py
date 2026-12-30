@@ -1,29 +1,42 @@
 import asyncio, datetime, functools, os, random, subprocess, textwrap
 from pathlib import Path
 import edge_tts, requests
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 W, H, FPS = 1080, 1920, 15
-VOICE = "en-IN-NeerjaNeural"   # female Indian English voice, reads Tanglish most naturally
-RATE = "-5%"                   # slightly slower, clearer
+VOICE = "en-IN-NeerjaNeural"
+RATE = "-5%"
 BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+REG = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 OUT = Path("out")
 FR = OUT / "frames"
 SEG = OUT / "seg"
 for p in (OUT, FR, SEG):
     p.mkdir(exist_ok=True)
 
-# Each scene: (what the voice says, what is shown on screen). First scene is the hook.
+GOLD = (201, 163, 90)
+GROUT = (58, 56, 54)
+PALETTES = [
+    ((244, 239, 230), (228, 220, 204)),  # cream
+    ((206, 194, 176), (184, 170, 150)),  # beige
+    ((120, 126, 136), (92, 98, 108)),    # slate grey
+    ((226, 206, 176), (204, 180, 146)),  # warm sand
+]
+
 TOPICS = [
     {"tags": "#TilesChennai #BathroomTiles #HomeImprovement",
+     "compare": [("Glossy", "slippery when wet", False),
+                 ("Anti-skid matte", "safe grip", True)],
      "scenes": [
-        ("Bathroom-ku glossy tile vaanga-poreengala? Careful!", "Bathroom-ku glossy tile vaanga poreengala?"),
+        ("Bathroom-ku glossy tile vaanga poreenga? Careful!", "Bathroom-ku glossy tile vaanga poreenga?"),
         ("Glossy tile thanni pattaa romba slippery aagum.", "Glossy tile thanni pattaa romba slippery"),
         ("Bathroom and kitchen-ku anti-skid or matte tile select pannunga.", "Bathroom, kitchen-ku anti-skid or matte select pannunga"),
         ("Living room-ku glossy tile super-a irukkum.", "Living room-ku glossy super!"),
-        ("Full guide venumna comment-la TILES-nu type pannunga.", "Full guide venumna comment-la TILES"),
+        ("Full guide venumna comment-la TILES nu type pannunga.", "Full guide venumna comment-la TILES"),
      ]},
     {"tags": "#TilesChennai #SmallRoomDesign #FlooringIdeas",
+     "compare": [("Small tiles", "more grout lines", False),
+                 ("Large tiles", "clean, spacious look", True)],
      "scenes": [
         ("Chinna room-la periya tile podalaama? Idha paarunga.", "Chinna room-la periya tile podalaama?"),
         ("Periya tile-la grout line kammi, so room spacious-a theriyum.", "Periya tile = kammi grout lines"),
@@ -32,6 +45,8 @@ TOPICS = [
         ("Unga room size sollunga, best tile size solren!", "Room size sollunga, best size solren!"),
      ]},
     {"tags": "#BuildersChennai #TilesEstimate #HomeConstruction",
+     "compare": [("Without estimate", "tiles run short", False),
+                 ("With 10% extra", "no shortage", True)],
      "scenes": [
         ("Tile vaanga pora? Mudhala idha kanakku pannunga!", "Tile vaanga pora? Mudhala kanakku pannunga!"),
         ("Room area-a square feet-la alandhu kanakku pannunga.", "Room area-a sq ft-la kanakku pannunga"),
@@ -42,50 +57,124 @@ TOPICS = [
 ]
 
 F_HOOK = ImageFont.truetype(BOLD, 84)
-F_TXT = ImageFont.truetype(BOLD, 64)
-F_BRAND = ImageFont.truetype(BOLD, 52)
-COLS, ROWS, SIZE, TOP, GAP = 4, 4, 270, 260, 10
-INNER = SIZE - GAP * 2
-COLORS = [(236, 229, 216), (214, 204, 186), (190, 178, 160), (160, 148, 132)]
+F_BODY = ImageFont.truetype(BOLD, 56)
+F_SMALL = ImageFont.truetype(REG, 40)
+F_BRAND = ImageFont.truetype(BOLD, 50)
+
+COLS, ROWS, TILE, GROUT_PX = 4, 4, 240, 14
+GRID_W = COLS * TILE + (COLS - 1) * GROUT_PX
+GRID_H = ROWS * TILE + (ROWS - 1) * GROUT_PX
+GRID_X0 = (W - GRID_W) // 2
+GRID_Y0 = 300
 
 
-@functools.lru_cache(maxsize=64)
-def tile_image(seed):
-    """Creates one tile: base colour, soft veins, and a glossy highlight."""
+def ease(x):
+    x = min(1.0, max(0.0, x))
+    return 1 - (1 - x) ** 3
+
+
+@functools.lru_cache(maxsize=512)
+def tile(size, pal, seed):
+    """One tile: colour gradient, marble-style veins and a glossy highlight."""
     rnd = random.Random(seed)
-    base = COLORS[seed % len(COLORS)]
-    t = Image.new("RGB", (INNER, INNER), base)
-    d = ImageDraw.Draw(t)
-    vein = tuple(max(0, c - 35) for c in base)
-    for _ in range(4):
-        x0, y0 = rnd.randint(0, INNER), rnd.randint(0, INNER)
-        x1, y1 = rnd.randint(0, INNER), rnd.randint(0, INNER)
-        d.line([(x0, y0), (x1, y1)], fill=vein, width=rnd.randint(2, 4))
-    gloss = Image.new("RGBA", (INNER, INNER), (0, 0, 0, 0))
-    ImageDraw.Draw(gloss).polygon([(0, 0), (INNER * 0.7, 0), (0, INNER * 0.7)],
-                                  fill=(255, 255, 255, 60))
-    return Image.alpha_composite(t.convert("RGBA"), gloss).convert("RGB")
+    c1, c2 = PALETTES[pal]
+    base = Image.new("RGB", (size, size))
+    bd = ImageDraw.Draw(base)
+    for y in range(size):
+        t = y / (size - 1)
+        bd.line([(0, y), (size, y)],
+                fill=tuple(int(c1[k] * (1 - t) + c2[k] * t) for k in range(3)))
+    vein = tuple(max(0, v - 45) for v in c2)
+    layer = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    ld = ImageDraw.Draw(layer)
+    for _ in range(3):
+        x, y = rnd.uniform(0, size), rnd.uniform(0, size)
+        pts = [(x, y)]
+        for _ in range(4):
+            x += rnd.uniform(-size * 0.25, size * 0.25)
+            y += rnd.uniform(-size * 0.25, size * 0.25)
+            pts.append((x, y))
+        ld.line(pts, fill=vein + (140,), width=rnd.randint(2, 4), joint="curve")
+    layer = layer.filter(ImageFilter.GaussianBlur(1))
+    img = Image.alpha_composite(base.convert("RGBA"), layer)
+    gloss = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    ImageDraw.Draw(gloss).polygon([(0, 0), (size * 0.55, 0), (0, size * 0.55)],
+                                  fill=(255, 255, 255, 46))
+    return Image.alpha_composite(img, gloss).convert("RGB")
 
 
-def draw_frame(t_scene, screen, big):
-    img = Image.new("RGB", (W, H), (44, 44, 48))  # grout colour
+def paste_grid(img, t_scene):
     for r in range(ROWS):
         for c in range(COLS):
             k = r * COLS + c
-            p = min(1.0, max(0.0, (t_scene - k * 0.06) / 0.35))  # tiles lay one by one
+            p = ease((t_scene - k * 0.05) / 0.4)
             if p <= 0:
                 continue
-            s = max(2, int(INNER * p))
-            tile = tile_image((r * 7 + c * 3) % 40).resize((s, s))
-            x = c * SIZE + GAP + (INNER - s) // 2
-            y = TOP + r * SIZE + GAP + (INNER - s) // 2
-            img.paste(tile, (x, y))
+            s = max(4, int(TILE * p))
+            t = tile(TILE, (r * 3 + c * 5) % 4, k).resize((s, s), Image.LANCZOS)
+            x = GRID_X0 + c * (TILE + GROUT_PX) + (TILE - s) // 2
+            y = GRID_Y0 + r * (TILE + GROUT_PX) + (TILE - s) // 2
+            img.paste(t, (x, y))
+
+
+def sweep(img, t_all):
+    """A soft light band that moves across the tiles."""
+    ov = Image.new("RGBA", (GRID_W, GRID_H), (0, 0, 0, 0))
+    x = -GRID_W * 0.6 + (t_all * 260) % (GRID_W * 2.2)
+    ImageDraw.Draw(ov).polygon([(x, 0), (x + 140, 0), (x + 460, GRID_H), (x + 320, GRID_H)],
+                               fill=(255, 255, 255, 60))
+    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    layer.paste(ov, (GRID_X0, GRID_Y0))
+    return Image.alpha_composite(img.convert("RGBA"), layer).convert("RGB")
+
+
+def paste_compare(img, t_scene, labels):
+    S, gap = 420, 70
+    x0 = (W - (2 * S + gap)) // 2
+    y0 = GRID_Y0 + 20
+    e = ease(t_scene / 0.6)
+    for i in range(2):
+        s = max(4, int(S * e))
+        t = tile(S, 2 if i == 0 else 3, 100 + i).resize((s, s), Image.LANCZOS)
+        off = (S - s) // 2
+        img.paste(t, (x0 + i * (S + gap) + off, y0 + off))
+    if e >= 0.9 and labels:
+        d = ImageDraw.Draw(img)
+        for i, (title, sub, good) in enumerate(labels):
+            x = x0 + i * (S + gap)
+            d.text((x + S // 2, y0 + S + 50), title, font=F_BODY, fill="white", anchor="mm")
+            d.text((x + S // 2, y0 + S + 105), sub, font=F_SMALL, fill=(200, 200, 200), anchor="mm")
+            cx, cy = x + S - 55, y0 + 55
+            d.ellipse([cx - 42, cy - 42, cx + 42, cy + 42],
+                      fill=(46, 160, 67) if good else (200, 55, 55))
+            if good:
+                d.line([(cx - 20, cy), (cx - 6, cy + 15), (cx + 22, cy - 16)],
+                       fill="white", width=9, joint="curve")
+            else:
+                d.line([(cx - 18, cy - 18), (cx + 18, cy + 18)], fill="white", width=9)
+                d.line([(cx + 18, cy - 18), (cx - 18, cy + 18)], fill="white", width=9)
+
+
+def draw_frame(t_scene, t_global, screen, big, kind, labels, progress):
+    img = Image.new("RGB", (W, H), (22, 22, 26))
     d = ImageDraw.Draw(img)
-    d.text((W // 2, 130), "DHARSHAN CERAMICS", font=F_BRAND, fill="white", anchor="mm")
-    d.rounded_rectangle([50, 1380, W - 50, 1780], radius=44, fill=(0, 0, 0))
-    lines = textwrap.wrap(screen, 15 if big else 21)
-    d.multiline_text((W // 2, 1580), "\n".join(lines), font=F_HOOK if big else F_TXT,
-                     fill="white", anchor="mm", align="center", spacing=12)
+    d.text((W // 2, 150), "DHARSHAN CERAMICS", font=F_BRAND, fill=(240, 236, 226), anchor="mm")
+    d.rectangle([W // 2 - 60, 196, W // 2 + 60, 200], fill=GOLD)
+    if kind == "compare":
+        paste_compare(img, t_scene, labels)
+    else:
+        d.rectangle([GRID_X0 - 12, GRID_Y0 - 12, GRID_X0 + GRID_W + 12, GRID_Y0 + GRID_H + 12],
+                    fill=GROUT)
+        paste_grid(img, t_scene)
+        img = sweep(img, t_global)
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([50, 1380, W - 50, 1780], radius=40,
+                        fill=(12, 12, 14), outline=GOLD, width=3)
+    lines = textwrap.wrap(screen, 16 if big else 22)
+    d.multiline_text((W // 2, 1580), "\n".join(lines), font=F_HOOK if big else F_BODY,
+                     fill="white", anchor="mm", align="center", spacing=14)
+    d.rectangle([80, 1830, W - 80, 1846], fill=(55, 55, 60))
+    d.rectangle([80, 1830, 80 + int((W - 160) * min(1, progress)), 1846], fill=GOLD)
     return img
 
 
@@ -100,28 +189,37 @@ def duration(path):
 
 
 def build(topic):
-    seg_files, fr_no = [], 0
-    for i, (voice, screen) in enumerate(topic["scenes"]):
-        print(f"Scene {i + 1}/{len(topic['scenes'])}: {screen}", flush=True)
+    scenes = topic["scenes"]
+    wavs, durs = [], []
+    for i, (voice, screen) in enumerate(scenes):
+        print(f"Scene {i + 1}/{len(scenes)}: {screen}", flush=True)
         raw = SEG / f"raw{i}.mp3"
         asyncio.run(speak(voice, raw))
         d = max(duration(raw) + 0.4, 2.5)
-        seg = SEG / f"seg{i}.m4a"
+        wav = SEG / f"scene{i}.wav"
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(raw),
-                        "-af", "apad", "-t", f"{d:.2f}", "-c:a", "aac",
-                        "-b:a", "128k", str(seg)], check=True)
-        seg_files.append(seg)
-        big = (i == 0)
-        for n in range(int(round(d * FPS))):
-            draw_frame(n / FPS, screen, big).save(FR / f"{fr_no:05d}.png")
-            fr_no += 1
+                        "-af", "apad", "-t", f"{d:.2f}", "-ar", "44100", "-ac", "1",
+                        str(wav)], check=True)
+        wavs.append(wav)
+        durs.append(d)
+    total = sum(durs)
+    frames, elapsed = 0, 0.0
+    for i, (voice, screen) in enumerate(scenes):
+        kind = "compare" if (i == 1 and topic.get("compare")) else "grid"
+        labels = topic.get("compare") if kind == "compare" else None
+        for n in range(int(round(durs[i] * FPS))):
+            t_scene = n / FPS
+            draw_frame(t_scene, elapsed + t_scene, screen, i == 0, kind, labels,
+                       (elapsed + t_scene) / total).save(FR / f"{frames:05d}.png")
+            frames += 1
+        elapsed += durs[i]
     lst = SEG / "list.txt"
-    lst.write_text("".join(f"file '{p.resolve()}'\n" for p in seg_files))
+    lst.write_text("".join(f"file '{p.resolve()}'\n" for p in wavs))
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0",
-                    "-i", str(lst), "-c", "copy", str(OUT / "audio.m4a")], check=True)
+                    "-i", str(lst), "-c", "copy", str(OUT / "audio.wav")], check=True)
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(FPS),
-                    "-i", str(FR / "%05d.png"), "-i", str(OUT / "audio.m4a"),
-                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+                    "-i", str(FR / "%05d.png"), "-i", str(OUT / "audio.wav"),
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
                     "-shortest", str(OUT / "video.mp4")], check=True)
     print("Video built", flush=True)
 
