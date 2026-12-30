@@ -17,11 +17,11 @@ for p in (OUT, FR, SEG):
 TOPICS = [
     {"tags": "#TilesChennai #BathroomTiles #HomeImprovement",
      "scenes": [
-        ("Bathroom-ku glossy tile vaanga poreenga? Careful!", "Bathroom-ku glossy tile vaanga poreenga?"),
+        ("Bathroom-ku glossy tile vaanga-poreengala? Careful!", "Bathroom-ku glossy tile vaanga poreengala?"),
         ("Glossy tile thanni pattaa romba slippery aagum.", "Glossy tile thanni pattaa romba slippery"),
         ("Bathroom and kitchen-ku anti-skid or matte tile select pannunga.", "Bathroom, kitchen-ku anti-skid or matte select pannunga"),
         ("Living room-ku glossy tile super-a irukkum.", "Living room-ku glossy super!"),
-        ("Full guide venumna comment-la TILES nu type pannunga.", "Full guide venumna comment-la TILES"),
+        ("Full guide venumna comment-la TILES-nu type pannunga.", "Full guide venumna comment-la TILES"),
      ]},
     {"tags": "#TilesChennai #SmallRoomDesign #FlooringIdeas",
      "scenes": [
