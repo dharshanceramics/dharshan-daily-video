@@ -62,24 +62,44 @@ F_BRAND = ImageFont.truetype(BOLD, 52)
 COLS, ROWS, SIZE, TOP = 4, 4, 270, 260
 
 
+import functools, random
+
+PALETTE = [(238, 231, 218), (220, 210, 192), (196, 184, 166), (168, 156, 142)]
+
+
+@functools.lru_cache(maxsize=64)
+def tile_image(size, seed):
+    rnd = random.Random(seed)
+    base = PALETTE[seed % len(PALETTE)]
+    t = Image.new("RGB", (size, size), base)
+    td = ImageDraw.Draw(t)
+    shade = tuple(max(0, c - 30) for c in base)
+    for _ in range(3):  # soft marble-like veins
+        x0, y0 = rnd.randint(0, size), rnd.randint(0, size)
+        x1, y1 = rnd.randint(0, size), rnd.randint(0, size)
+        td.line([(x0, y0), (x1, y1)], fill=shade, width=rnd.randint(2, 5))
+    ov = Image.new("RGBA", (size, size), (0, 0, 0, 0))  # glossy light on top-left
+    ImageDraw.Draw(ov).polygon([(0, 0), (size * 0.65, 0), (0, size * 0.65)],
+                               fill=(255, 255, 255, 55))
+    return Image.alpha_composite(t.convert("RGBA"), ov).convert("RGB")
+
+
 def draw_frame(t_all, t_scene, screen, big):
-    img = Image.new("RGB", (W, H), (24, 26, 32))
-    d = ImageDraw.Draw(img)
-    shine = (t_all * 0.6) % 2.0 - 0.5          # light sweeps across tiles
+    img = Image.new("RGB", (W, H), (46, 46, 50))  # grout colour
+    gap = 10
+    inner = SIZE - gap * 2
     for r in range(ROWS):
         for c in range(COLS):
             k = r * COLS + c
-            p = min(1.0, max(0.0, (t_scene - k * 0.07) / 0.4))  # pop-in order
+            p = min(1.0, max(0.0, (t_scene - k * 0.06) / 0.35))  # tiles lay one by one
             if p <= 0:
                 continue
-            pos = (c + r) / (COLS + ROWS - 2)
-            boost = max(0.0, 1 - abs(pos - shine) * 3) * 60
-            base = 205 if (r + c) % 2 == 0 else 185
-            v = int(min(255, base + boost))
-            m = int(8 + (1 - p) * 70)           # tile grows from small to full size
-            x, y = c * SIZE, TOP + r * SIZE
-            d.rounded_rectangle([x + m, y + m, x + SIZE - m, y + SIZE - m],
-                                radius=24, fill=(v, v - 12, v - 24))
+            s = max(2, int(inner * p))
+            tile = tile_image(inner, (r * 7 + c * 3) % 40).resize((s, s))
+            x = c * SIZE + (SIZE - s) // 2
+            y = TOP + r * SIZE + (SIZE - s) // 2
+            img.paste(tile, (x, y))
+    d = ImageDraw.Draw(img)
     d.text((W // 2, 130), "DHARSHAN CERAMICS", font=F_BRAND, fill="white", anchor="mm")
     d.rounded_rectangle([50, 1380, W - 50, 1780], radius=44, fill=(0, 0, 0))
     lines = textwrap.wrap(screen, 15 if big else 21)
